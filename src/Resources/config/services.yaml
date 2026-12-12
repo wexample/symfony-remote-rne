@@ -1,0 +1,15 @@
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+        public: false
+
+    Wexample\SymfonyRemoteRne\Service\RneMayorParser: ~
+
+    Wexample\SymfonyRemoteRne\Service\RneClient:
+        arguments:
+            $cacheDir: '%wexample_symfony_remote_rne.cache_dir%'
+            $userAgent: '%wexample_symfony_remote_rne.user_agent%'
+            $mayorsUrl: '%wexample_symfony_remote_rne.mayors_url%'
+            $attempts: '%wexample_symfony_remote_rne.attempts%'
+            $retryDelay: '%wexample_symfony_remote_rne.retry_delay%'
