@@ -4,6 +4,8 @@ namespace Wexample\SymfonyRemoteRne\DependencyInjection;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Wexample\SymfonyHelpers\DependencyInjection\AbstractWexampleSymfonyExtension;
+use Wexample\SymfonyRemote\Helper\ClientOptionsConfigHelper;
+use Wexample\SymfonyRemoteRne\Service\RneClient;
 
 class WexampleSymfonyRemoteRneExtension extends AbstractWexampleSymfonyExtension
 {
@@ -13,7 +15,7 @@ class WexampleSymfonyRemoteRneExtension extends AbstractWexampleSymfonyExtension
     ): void {
         $config = $this->processConfiguration(new Configuration(), $configs);
 
-        foreach (['cache_dir', 'user_agent', 'mayors_url', 'attempts', 'retry_delay'] as $key) {
+        foreach (['cache_dir', 'user_agent', 'mayors_url'] as $key) {
             $container->setParameter('wexample_symfony_remote_rne.'.$key, $config[$key]);
         }
 
@@ -21,5 +23,8 @@ class WexampleSymfonyRemoteRneExtension extends AbstractWexampleSymfonyExtension
             __DIR__,
             $container
         );
+
+        $container->getDefinition(RneClient::class)
+            ->setArgument('$options', ClientOptionsConfigHelper::createDefinition($config['options']));
     }
 }

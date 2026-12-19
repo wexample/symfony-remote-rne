@@ -4,6 +4,7 @@ namespace Wexample\SymfonyRemoteRne\DependencyInjection;
 
 use Symfony\Component\Config\Definition\Builder\TreeBuilder;
 use Symfony\Component\Config\Definition\ConfigurationInterface;
+use Wexample\SymfonyRemote\Helper\ClientOptionsConfigHelper;
 use Wexample\SymfonyRemoteRne\Service\RneClient;
 
 class Configuration implements ConfigurationInterface
@@ -26,9 +27,8 @@ class Configuration implements ConfigurationInterface
                     ->defaultValue(RneClient::DEFAULT_MAYORS_URL)
                     ->info('The mayors\' file: data.gouv.fr\'s lasting address of the resource, sent on to its latest version.')
                 ->end()
-                ->integerNode('attempts')->defaultValue(3)->min(1)->end()
-                ->integerNode('retry_delay')->defaultValue(5)->min(0)->info('Seconds before the next attempt, times the attempt number.')->end()
-            ->end();
+            ->end()
+            ->append(ClientOptionsConfigHelper::createNode(timeout: 120, retries: 2, retryDelay: 5));
 
         return $treeBuilder;
     }

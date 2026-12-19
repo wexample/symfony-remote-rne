@@ -3,12 +3,11 @@
 namespace Wexample\SymfonyRemoteRne\Service;
 
 use Generator;
-use Symfony\Component\Filesystem\Filesystem;
-use Symfony\Contracts\HttpClient\Exception\ExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Wexample\PhpApi\Common\ClientOptions;
 use Wexample\PhpRemote\Class\RemoteStatus;
 use Wexample\PhpRemote\Exception\RemoteException;
-use Wexample\PhpRemote\Interface\RemoteInterface;
+use Wexample\SymfonyRemote\Class\AbstractHttpRemote;
 use Wexample\SymfonyRemoteRne\Class\Mayor;
 
 /**
@@ -18,29 +17,31 @@ use Wexample\SymfonyRemoteRne\Class\Mayor;
  *
  * A file is downloaded through data.gouv.fr's lasting address of the resource,
  * which sends on to its latest version, kept under the cache directory, and
- * read a line at a time. A download that fails, or a file the package can no
- * longer read, raises a RemoteException; the file already on disk stays as it
- * was.
+ * read a line at a time. A download that fails is tried again as the options
+ * say; one that still does, or a file the package can no longer read, raises a
+ * RemoteException, and the file already on disk stays as it was.
  *
  * The licence asks a reuse to credit the ministère de l'Intérieur, with the
  * file's address and date.
  */
-class RneClient implements RemoteInterface
+class RneClient extends AbstractHttpRemote
 {
     public const string KEY = 'rne';
 
     public const string DEFAULT_MAYORS_URL = 'https://www.data.gouv.fr/fr/datasets/r/2876a346-d50c-4911-934e-19ee07b0e503';
 
+    /** The lasting address sends on to the file's latest version. */
+    private const array REQUEST_OPTIONS = ['max_redirects' => 5];
+
     public function __construct(
-        private readonly HttpClientInterface $httpClient,
+        HttpClientInterface $httpClient,
         private readonly RneMayorParser $parser,
-        private readonly Filesystem $filesystem,
         private readonly string $cacheDir,
-        private readonly string $userAgent,
+        string $userAgent,
         private readonly string $mayorsUrl = self::DEFAULT_MAYORS_URL,
-        private readonly int $attempts = 3,
-        private readonly int $retryDelay = 5,
+        ClientOptions $options = new ClientOptions(timeout: 120, retries: 2, retryDelay: 5),
     ) {
+        parent::__construct($httpClient, $options, ['User-Agent' => $userAgent]);
     }
 
     public function getKey(): string
@@ -53,11 +54,9 @@ class RneClient implements RemoteInterface
         return 'Répertoire national des élus (ministère de l\'Intérieur)';
     }
 
-    public function checkStatus(): RemoteStatus
+    protected function probe(): RemoteStatus
     {
-        $headers = $this->httpClient->request('HEAD', $this->mayorsUrl, $this->options())->getHeaders();
-
-        return RemoteStatus::up('Mayors made '.($headers['last-modified'][0] ?? 'at an unknown date').'.');
+        return $this->checkLastModified($this->mayorsUrl, 'Mayors made %s.', self::REQUEST_OPTIONS);
     }
 
     /**
@@ -70,7 +69,7 @@ class RneClient implements RemoteInterface
         $path = $this->cacheDir.'/mayors.csv';
 
         if ($refresh || ! is_file($path)) {
-            $this->download($this->mayorsUrl, $path);
+            $this->download($this->mayorsUrl, $path, self::REQUEST_OPTIONS);
         }
 
         $file = fopen($path, 'r');
@@ -94,52 +93,5 @@ class RneClient implements RemoteInterface
         } finally {
             fclose($file);
         }
-    }
-
-    /**
-     * Streamed aside, then moved in place: a file there is a complete one.
-     */
-    private function download(
-        string $url,
-        string $path
-    ): void {
-        $partial = $path.'.part';
-        $this->filesystem->mkdir($this->cacheDir);
-
-        for ($attempt = 1; ; ++$attempt) {
-            $file = fopen($partial, 'w');
-
-            try {
-                $response = $this->httpClient->request('GET', $url, $this->options() + ['timeout' => 120]);
-                // An answer other than the file — an error, a page — raises here, not mid-stream.
-                $response->getHeaders();
-
-                foreach ($this->httpClient->stream($response) as $chunk) {
-                    fwrite($file, $chunk->getContent());
-                }
-
-                fclose($file);
-                $this->filesystem->rename($partial, $path, true);
-
-                return;
-            } catch (ExceptionInterface $exception) {
-                fclose($file);
-                $this->filesystem->remove($partial);
-
-                if ($attempt >= $this->attempts) {
-                    throw new RemoteException(self::KEY, sprintf('Unable to download "%s": %s', $url, $exception->getMessage()), $exception);
-                }
-
-                sleep($attempt * $this->retryDelay);
-            }
-        }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function options(): array
-    {
-        return ['headers' => ['User-Agent' => $this->userAgent], 'max_redirects' => 5];
     }
 }

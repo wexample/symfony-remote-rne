@@ -3,15 +3,22 @@
 namespace Wexample\SymfonyRemoteRne\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use ReflectionProperty;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Wexample\PhpApi\Common\ClientOptions;
 use Wexample\PhpRemote\Exception\RemoteException;
+use Wexample\SymfonyRemote\Tests\Traits\TestCase\RemoteTestCaseTrait;
+use Wexample\SymfonyRemoteRne\DependencyInjection\WexampleSymfonyRemoteRneExtension;
 use Wexample\SymfonyRemoteRne\Service\RneClient;
 use Wexample\SymfonyRemoteRne\Service\RneMayorParser;
 
 class RneClientTest extends TestCase
 {
+    use RemoteTestCaseTrait;
+
     private string $cacheDir;
 
     private int $requests = 0;
@@ -35,7 +42,33 @@ class RneClientTest extends TestCase
             return array_shift($responses) ?? new MockResponse('', ['http_code' => 500]);
         });
 
-        return new RneClient($httpClient, new RneMayorParser(), new Filesystem(), $this->cacheDir, 'test/1.0', 'https://example.org/mayors', 2, 0);
+        return $this->build($httpClient);
+    }
+
+    private function build(HttpClientInterface $httpClient): RneClient
+    {
+        return new RneClient($httpClient, new RneMayorParser(), $this->cacheDir, 'test/1.0', 'https://example.org/mayors', new ClientOptions(retries: 1, retryDelay: 0));
+    }
+
+    public function testItFollowsTheNormOfTheRemotes(): void
+    {
+        $this->assertRemoteIsNamed($this->build(new MockHttpClient([])));
+        $this->assertRemoteChecksOnce($this->build(...));
+    }
+
+    public function testEveryRequestSaysWhoAsks(): void
+    {
+        $agents = [];
+        $client = $this->build(new MockHttpClient(function (string $method, string $url, array $options) use (&$agents): MockResponse {
+            $agents[] = $options['normalized_headers']['user-agent'][0];
+
+            return new MockResponse(file_get_contents(__DIR__.'/../Fixtures/mayors.csv'), ['response_headers' => ['Last-Modified' => 'Mon, 23 Nov 2026 08:00:00 GMT']]);
+        }));
+
+        $this->assertSame('Mayors made Mon, 23 Nov 2026 08:00:00 GMT.', $client->checkStatus()->message);
+        iterator_to_array($client->getMayors());
+
+        $this->assertSame(['User-Agent: test/1.0', 'User-Agent: test/1.0'], $agents);
     }
 
     public function testTheMayorsAreReadAndTheFileKept(): void
@@ -83,5 +116,13 @@ class RneClientTest extends TestCase
         } catch (RemoteException) {
             $this->assertFileDoesNotExist($this->cacheDir.'/mayors.csv');
         }
+    }
+
+    public function testTheExtensionBuildsItFromTheBundlesConfiguration(): void
+    {
+        $client = $this->buildRemoteService(new WexampleSymfonyRemoteRneExtension(), RneClient::class, ['user_agent' => 'app/2.0', 'options' => ['retries' => 4]]);
+
+        $this->assertEquals(new ClientOptions(timeout: 120, retries: 4, retryDelay: 5), (new ReflectionProperty($client, 'options'))->getValue($client));
+        $this->assertSame(['User-Agent' => 'app/2.0'], (new ReflectionProperty($client, 'headers'))->getValue($client));
     }
 }
